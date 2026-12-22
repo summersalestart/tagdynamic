@@ -1,0 +1,30 @@
+<Window x:Class="DynIsland.FileShelf"
+ xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+ xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+ Title="File shelf" Width="430" Height="354" MinWidth="340" MinHeight="245"
+ Background="#111116" Foreground="White" WindowStartupLocation="CenterScreen"
+ AllowDrop="True" Drop="ShelfDrop" Topmost="True">
+ <DockPanel Margin="20">
+  <StackPanel DockPanel.Dock="Top">
+   <TextBlock Text="File shelf" FontWeight="SemiBold" FontSize="21"/>
+   <TextBlock Margin="0,6,0,16" TextWrapping="Wrap" Foreground="#C9C9D1"
+    Text="Drop files here or on the island. Drag them out to copy. Closing this window keeps the list until you exit the app."/>
+  </StackPanel>
+  <DockPanel DockPanel.Dock="Bottom" Margin="0,14,0,0">
+   <Button DockPanel.Dock="Right" Content="Clear shelf" Padding="10,4" Click="Clear_Click"/>
+   <Button DockPanel.Dock="Right" Content="Remove" Padding="10,4" Margin="0,0,8,0" Click="Remove_Click"/>
+   <TextBlock x:Name="Status" VerticalAlignment="Center" Foreground="{StaticResource IslandGreen}"/>
+  </DockPanel>
+  <ListBox x:Name="Files" SelectionMode="Extended" Background="#1C1C24" BorderThickness="0" Foreground="White"
+    ScrollViewer.HorizontalScrollBarVisibility="Disabled" PreviewMouseLeftButtonDown="StartDrag" MouseMove="DragFiles">
+   <ListBox.ItemTemplate>
+    <DataTemplate>
+     <StackPanel Margin="6" ToolTip="{Binding FullName}">
+      <TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+      <TextBlock Text="{Binding DirectoryName}" Opacity="0.75" TextTrimming="CharacterEllipsis"/>
+     </StackPanel>
+    </DataTemplate>
+   </ListBox.ItemTemplate>
+  </ListBox>
+ </DockPanel>
+</Window>

@@ -12,6 +12,7 @@ public static class Dbg
 
     public static string LogPath => P;
 
+    [System.Diagnostics.Conditional("DEBUG")]
     public static void Log(string m)
     {
         try

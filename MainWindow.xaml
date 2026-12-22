@@ -95,7 +95,18 @@
           ClipToBounds="True"
           BorderBrush="#1EFFFFFF" BorderThickness="1"
           SnapsToDevicePixels="True" UseLayoutRounding="True">
-    <Grid Margin="12,8,12,8">
+    <DockPanel Margin="12,8,12,8">
+      <StackPanel DockPanel.Dock="Bottom" x:Name="VolumeRow" Orientation="Horizontal" Visibility="Collapsed"
+                  HorizontalAlignment="Center" Margin="4,7,4,2">
+        <TextBlock x:Name="VolumeLabel" Foreground="White" FontSize="12" Width="70"/>
+        <ProgressBar x:Name="VolumeLevel" Width="120" VerticalAlignment="Center" Style="{StaticResource IslandProgress}"/>
+        <TextBlock x:Name="VolumePercent" Width="46" TextAlignment="Right" Foreground="White" FontSize="12"/>
+      </StackPanel>
+      <Border x:Name="MicBadge" DockPanel.Dock="Right" Background="#FF9D47" CornerRadius="8" Height="16"
+              Padding="6,0" Margin="6,0,0,0" Visibility="Collapsed" VerticalAlignment="Center" ToolTip="Microphone in use">
+        <TextBlock Text="MIC" Foreground="#141418" FontSize="10" FontWeight="Bold" VerticalAlignment="Center"/>
+      </Border>
+      <Grid>
       <!-- IDLE: time + (weather | compact song | timer) -->
       <StackPanel x:Name="IdleView" Orientation="Vertical" VerticalAlignment="Center">
         <StackPanel.RenderTransform>
@@ -108,15 +119,15 @@
                      VerticalAlignment="Center"/>
           <Ellipse x:Name="MusicDot" Width="6" Height="6" Fill="{StaticResource IslandGreen}" Margin="9,0,0,0"
                    Visibility="Collapsed" VerticalAlignment="Center"/>
-          <StackPanel x:Name="WeatherGroup" Orientation="Horizontal" VerticalAlignment="Center">
+          <StackPanel x:Name="WeatherGroup" Visibility="Collapsed" Orientation="Horizontal" VerticalAlignment="Center">
             <TextBlock Text=" " FontSize="14"/>
             <Path x:Name="WeatherIcon" Width="15" Height="15" Stretch="Uniform" Data="{StaticResource LucideSun}"
                   Stroke="#FFD76A" StrokeThickness="1.8" StrokeLineJoin="Round"
                   StrokeStartLineCap="Round" StrokeEndLineCap="Round" VerticalAlignment="Center"/>
-            <TextBlock x:Name="WeatherText" Text="28°C" Foreground="#D7D7DC" FontSize="13"
+            <TextBlock x:Name="WeatherText" Foreground="#D7D7DC" FontSize="13"
                        Margin="5,0,0,0" VerticalAlignment="Center" FontFamily="Segoe UI Variable Text, Segoe UI"
                        Typography.NumeralAlignment="Tabular"/>
-            <TextBlock x:Name="WeatherCond" Text="Clear" Foreground="{StaticResource IslandTextMuted}" FontSize="11"
+            <TextBlock x:Name="WeatherCond" MaxWidth="150" TextTrimming="CharacterEllipsis" Foreground="{StaticResource IslandTextMuted}" FontSize="11"
                        Margin="6,0,0,0" VerticalAlignment="Center"/>
           </StackPanel>
           <!-- Compact song pill: replaces weather while music plays -->
@@ -150,18 +161,38 @@
           <TranslateTransform x:Name="MusicShift" Y="0"/>
         </Grid.RenderTransform>
         <Grid.ColumnDefinitions><ColumnDefinition Width="52"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+        <Grid Grid.ColumnSpan="3" IsHitTestVisible="False" ClipToBounds="True" Opacity="0.3">
+          <Image x:Name="ArtBackdrop" Stretch="UniformToFill" Height="84" Width="452" Visibility="Collapsed">
+            <Image.OpacityMask>
+              <LinearGradientBrush StartPoint="0,0.5" EndPoint="1,0.5">
+                <GradientStop Color="Transparent" Offset="0"/>
+                <GradientStop Color="Black" Offset="0.1"/>
+                <GradientStop Color="Transparent" Offset="0.95"/>
+              </LinearGradientBrush>
+            </Image.OpacityMask>
+            <Image.Effect><BlurEffect Radius="26"/></Image.Effect>
+          </Image>
+        </Grid>
         <Border Width="48" Height="48" CornerRadius="10" Background="#1C1C22" VerticalAlignment="Center">
           <Image x:Name="ArtImage" Width="48" Height="48" Stretch="UniformToFill">
             <Image.Clip><RectangleGeometry Rect="0,0,48,48" RadiusX="10" RadiusY="10"/></Image.Clip>
           </Image>
         </Border>
         <StackPanel Grid.Column="1" Margin="10,0,8,0" VerticalAlignment="Center">
+          <DockPanel>
+          <StackPanel DockPanel.Dock="Right" x:Name="Equalizer" Orientation="Horizontal" Margin="8,0,0,0" Height="16" Visibility="Collapsed"/>
           <TextBlock x:Name="SongTitle" Text="Song" Foreground="White" FontSize="13" FontWeight="SemiBold"
                      TextTrimming="CharacterEllipsis" FontFamily="Segoe UI Variable Text, Segoe UI"/>
+          </DockPanel>
           <TextBlock x:Name="SongArtist" Text="Artist" Foreground="{StaticResource IslandTextMuted}" FontSize="12"
                      TextTrimming="CharacterEllipsis"/>
+          <TextBlock x:Name="LyricLine" Visibility="Collapsed" Margin="0,4,0,0" FontSize="12"
+                     Foreground="#F4F4F8" TextWrapping="Wrap" Height="34" LineHeight="16" TextTrimming="CharacterEllipsis"/>
           <Grid Margin="0,5,0,0">
-            <ProgressBar x:Name="Progress" Style="{StaticResource IslandProgress}" Minimum="0" Maximum="100" Value="20"/>
+            <Border Height="4" CornerRadius="2" Background="{StaticResource IslandTrack}"/>
+            <Border Height="4" CornerRadius="2" x:Name="Progress" Background="{StaticResource IslandGreen}">
+              <Border.RenderTransform><ScaleTransform x:Name="PlayedFraction" ScaleX="0"/></Border.RenderTransform>
+            </Border>
           </Grid>
           <StackPanel Orientation="Horizontal" Margin="0,3,0,0">
             <TextBlock x:Name="PosText" Text="1:24" Foreground="{StaticResource IslandTextMuted}" FontSize="10" Typography.NumeralAlignment="Tabular"/>
@@ -206,6 +237,10 @@
                     StrokeStartLineCap="Round" StrokeEndLineCap="Round" VerticalAlignment="Center"/>
               <TextBlock Text="Settings" Margin="6,0,0,0" Foreground="White" FontSize="13" FontWeight="SemiBold"
                          FontFamily="Segoe UI Variable Text, Segoe UI" VerticalAlignment="Center"/>
+            </StackPanel>
+            <StackPanel HorizontalAlignment="Right" Orientation="Horizontal">
+              <Button Content="File shelf" Click="Shelf_Click" Style="{StaticResource IslandTextBtn}"/>
+              <Button Content="All settings  ›" Margin="12,0,0,0" Click="Dashboard_Click" Style="{StaticResource IslandTextBtn}"/>
             </StackPanel>
           </Grid>
           <Border Height="1" Background="{StaticResource IslandHairline}" Margin="0,0,0,8"/>
@@ -290,9 +325,10 @@
                      TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" MaxWidth="420"/>
         </StackPanel>
       </Grid>
-    </Grid>
+      </Grid>
+    </DockPanel>
   </Border>
-    <!-- Hover glow: opacity-only animation keeps the border paint static. -->
+    <!-- Only the border receives the optional album-colored glow. -->
     <Border x:Name="PillGlow" CornerRadius="24" BorderBrush="#4DFFFFFF" BorderThickness="1"
             Opacity="0" IsHitTestVisible="False"
             SnapsToDevicePixels="True" UseLayoutRounding="True"/>

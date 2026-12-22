@@ -14,6 +14,7 @@ public partial class MainWindow : Window
 {
     private enum State { Idle, Music, Notification, Settings }
     private State current = State.Idle;
+    private readonly FrameworkElement[] views;
     private readonly DispatcherTimer clock = new() { Interval = TimeSpan.FromSeconds(1) };
     private readonly DispatcherTimer progressTick = new() { Interval = TimeSpan.FromMilliseconds(250) };
     private readonly DispatcherTimer notifTimer = new();
@@ -22,16 +23,14 @@ public partial class MainWindow : Window
     private readonly DispatcherTimer hoverIn = new() { Interval = TimeSpan.FromMilliseconds(90) };
     private readonly DispatcherTimer hoverOut = new() { Interval = TimeSpan.FromMilliseconds(220) };
     // Popup mode: the island stays hidden until something wakes it (hotkey,
-    // new music, preview). It then stays for 5 s and hides, whatever card is
+    // new music, preview). It then hides after the chosen interval, whatever card is
     // showing (settings, music, notification). Hovering holds it open; when
-    // the pointer leaves, a fresh 5 s of no hover starts.
-    private const double PopupShowSeconds = 5;
-    private readonly DispatcherTimer popupHide = new() { Interval = TimeSpan.FromSeconds(PopupShowSeconds) };
+    // the pointer leaves, a fresh countdown starts.
+    private readonly DispatcherTimer popupHide = new();
     private bool popupShown;   // transient session flag (popup mode only)
     private readonly WeatherService weather = new();
-    private readonly MediaService media = new();
-    private readonly NotificationService notifs = new();
-    private readonly CancellationTokenSource cts = new();
+    private MediaService? media;
+    private NotificationService? notifs;
 
     // --- smooth timeline state: extrapolate monotonically from the last
     // server sample; only snap on track change / real seek / pause.
@@ -63,20 +62,33 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+        views = [IdleView, MusicView, SettingsView, NotifView];
         PillWrap.LayoutTransform = islandScale;
+        InitializeFeatures();
+        weather.Updated += UpdateWeather;
+        // Discard timers that elapsed while the app was closed without ringing on launch.
+        if (countdown.TryFinish(DateTime.UtcNow)) SettingsStore.Save();
         ApplySettings();
         syncUi = false;
         // Popup mode starts invisible: nothing to render until the hotkey pops it up.
         if (!WantVisible) { BeginAnimation(OpacityProperty, null); Opacity = 0; }
         PositionTopCenter();
-        SystemEvents.DisplaySettingsChanged += (_, _) => PositionTopCenter();
+        SystemEvents.DisplaySettingsChanged += DisplaysChanged;
+        SystemEvents.TimeChanged += TimeChanged;
 
-        clock.Tick += (_, _) => UpdateClock();
-        UpdateClock();
-        clock.Start();
+        clock.Tick += (_, _) =>
+        {
+            if (popupShown && !CanShow()) HidePopup();
+            UpdateClock();
+        };
+        ScheduleClock();
 
-        progressTick.Tick += (_, _) => UpdateProgress();
-        // progressTick runs only while a song is playing.
+        // The 1 Hz clock handles time labels. Only synced lyrics need faster updates.
+        progressTick.Tick += (_, _) =>
+        {
+            if (lyrics != null && track?.Playing == true)
+                UpdateLyric(ClampPos(shown + (DateTime.UtcNow - lastTick), dur));
+        };
         // Sliders preview live in ValueChanged and save once on mouse release.
         foreach (var sl in new System.Windows.Controls.Slider[] { P_Scale, P_Opacity })
             sl.PreviewMouseLeftButtonUp += (_, _) => SaveSliderSettings();
@@ -90,20 +102,13 @@ public partial class MainWindow : Window
                 Show(State.Idle);
         };
 
-        Loaded += async (_, _) =>
+        Loaded += (_, _) =>
         {
             MakeOverlay();
             // Popup mode: invisible from the very first frame (no flash at startup).
             if (!WantVisible) { BeginAnimation(OpacityProperty, null); Opacity = 0; Visibility = Visibility.Hidden; }
             PositionTopCenter();
-            _ = weather.StartAsync(cts.Token);
-            weather.Updated += w => Dispatcher.BeginInvoke(() => UpdateWeather(w));
-            _ = weather.RefreshAsync().ContinueWith(_ => { var l = weather.Last; if (l != null) Dispatcher.BeginInvoke(() => UpdateWeather(l)); });
-            notifs.Arrived += n => OnNotif(n);
-            _ = notifs.StartAsync();
-            media.Changed += OnTrack;
-            await media.StartAsync();
-            ResumeTimer();
+            ConfigureMedia();
             Dbg.Log($"render tier={RenderCapability.Tier >> 16} fastAnims={FastAnims}");
             if (WantVisible) AnimateIn();
         };
@@ -119,18 +124,33 @@ public partial class MainWindow : Window
     {
         var s = SettingsStore.Current;
         // Disabling the island drops any live session.
-        if (!s.IslandEnabled) { popupShown = false; popupHide.Stop(); }
-        UpdateVisibility();
+        if (!s.IslandEnabled && popupShown) HidePopup();
+        else UpdateVisibility();
         ApplyAppearance();
-        Pill.CornerRadius = PillGlow.CornerRadius = new CornerRadius(s.CornerRadius);
+        if (IsLoaded || media != null) ConfigureMedia();
+        ApplyFeatures();
         notifTimer.Interval = TimeSpan.FromSeconds(Math.Clamp(s.NotificationSeconds, 2, 30));
         var btnVis = s.ShowControls ? Visibility.Visible : Visibility.Collapsed;
         PrevBtn.Visibility = PlayBtn.Visibility = NextBtn.Visibility = btnVis;
         ArtImage.Source = track?.Art;
-        _ = media.StartAsync();
-        if (s.NotificationsEnabled) _ = notifs.StartAsync();
+        if (s.IslandEnabled && s.NotificationsEnabled)
+        {
+            if (notifs == null)
+            {
+                notifs = new NotificationService { Visible = popupShown };
+                notifs.Arrived += n => OnNotif(n);
+                _ = notifs.StartAsync();
+            }
+        }
+        else
+        {
+            notifs?.Dispose();
+            notifs = null;
+        }
         ReloadHotkey();
+        weather.ApplySettings(s);
         RefreshIdleMode();
+        clockSlot = -1;
         UpdateClock();
         if (weather.Last != null) UpdateWeather(weather.Last);
         SyncSettingsUi();
@@ -166,9 +186,9 @@ public partial class MainWindow : Window
         PillWrap.Opacity = s.IslandOpacity;
         // Keep the scaled pill inside the window: the island scale drops below
         // the user's value only when the logical screen is narrower than the
-        // quick settings view.
+        // widest card.
         double winW = double.IsNaN(Width) ? MaxWindowWidth : Width;
-        double scale = Math.Min(s.IslandScale, winW / MinPillWidth);
+        double scale = Math.Min(s.IslandScale, winW / MaxPillWidth);
         islandScale.ScaleX = islandScale.ScaleY = scale;
         PillWrap.MaxWidth = winW / scale;
         ScaleValue.Text = $"{Math.Round(s.IslandScale * 100)}%";
@@ -186,6 +206,7 @@ public partial class MainWindow : Window
         s.UseFahrenheit = P_F.IsChecked == true;
         s.ShowControls = P_Controls.IsChecked == true;
         s.NotificationsEnabled = P_Notif.IsChecked == true;
+        dashboard?.SyncSwitches(s);
         SettingsStore.Save();
         ApplySettings();
     }
@@ -204,6 +225,7 @@ public partial class MainWindow : Window
     private void SaveSliderSettings()
     {
         if (!sliderDirty) return;
+        dashboard?.SyncAppearance(Options);
         sliderDirty = false;
         SettingsStore.Save();
     }
@@ -254,22 +276,18 @@ public partial class MainWindow : Window
     private void ShowPopup()
     {
         // Only a new session starts the clock. A music or notification event
-        // during a visible session must not extend the 5 s.
-        if (!SettingsStore.Current.IslandEnabled || popupShown) return;
+        // during a visible session must not extend the configured interval.
+        if (popupShown || !CanShow()) return;
         popupShown = true;
+        UpdateClock();
+        if (notifs != null) notifs.Visible = true;
         Dbg.Log("ShowPopup: session started");
         RestartHideClock();
         UpdateVisibility();
-        if (track?.Playing == true && !progressTick.IsEnabled)
-        {
-            // Only anchor the clock when it actually had stopped, so a show
-            // during playback never eats the time already extrapolated.
-            lastTick = DateTime.UtcNow;
-            progressTick.Start();
-        }
+        UpdateProgressText();
     }
 
-    /// <summary>Starts a fresh, full 5 s countdown unless the pointer is on
+    /// <summary>Starts a fresh countdown unless the pointer is on
     /// the island. The countdown ignores which view is showing: settings,
     /// music and notification cards do not pause or extend it.</summary>
     private void RestartHideClock()
@@ -281,6 +299,11 @@ public partial class MainWindow : Window
     private void HidePopup()
     {
         popupShown = false;
+        ScheduleClock();
+        if (notifs != null) notifs.Visible = false;
+        volumeTimeout.Stop();
+        VolumeRow.Visibility = Visibility.Collapsed;
+        StopProgress();
         popupHide.Stop();
         hoverIn.Stop(); hoverOut.Stop();
         musicTimer.Stop(); notifTimer.Stop(); idleDefer.Stop();
@@ -294,11 +317,10 @@ public partial class MainWindow : Window
     private void ResetToCompact()
     {
         idleDefer.Stop();
-        // progressTick deliberately keeps running: hiding the island must not
-        // freeze the song position (UpdateProgress stops it when playback ends).
+        // The next media event or popup catches up from lastTick.
         animGen++; morphGen++;
         current = State.Idle;
-        foreach (var v in Views())
+        foreach (var v in views)
         {
             v.Visibility = v == IdleView ? Visibility.Visible : Visibility.Collapsed;
             ResetView(v);
@@ -308,11 +330,9 @@ public partial class MainWindow : Window
         PillWrap.BeginAnimation(WidthProperty, null);
         PillWrap.BeginAnimation(HeightProperty, null);
         PillWrap.Width = double.NaN; PillWrap.Height = double.NaN;
-        UpdateProgressText();
-        UpdateLayout();
+        StopProgress();
     }
 
-    private FrameworkElement[] Views() => new FrameworkElement[] { IdleView, MusicView, SettingsView, NotifView };
 
     /// <summary>Removes animations and restores a view's resting fade and shift.</summary>
     private void ResetView(FrameworkElement v)
@@ -339,8 +359,8 @@ public partial class MainWindow : Window
     // Largest fixed window: widest pill (music at 140%) and tallest pill
     // (settings at 140%) plus outer padding. CenterNow shrinks it to the
     // logical screen when the screen is smaller (high display scaling).
-    private const double MaxWindowWidth = 768, MaxWindowHeight = 272;
-    private const double MinPillWidth = 446; // unscaled width of the quick settings view
+    private const double MaxWindowWidth = 800, MaxWindowHeight = 416;
+    private const double MaxPillWidth = 560;
 
     /// <summary>Software rendering (tier 0/1: RDP, old GPUs, power-saver)
     /// makes layered-window resizes choppy regardless of easing — there we
@@ -356,7 +376,7 @@ public partial class MainWindow : Window
     {
         try
         {
-            var screen = System.Windows.Forms.Screen.PrimaryScreen;
+            var screen = TargetScreen();
             if (screen == null) return;
             double dpi = DpiX;
             var wa = screen.WorkingArea;
@@ -483,18 +503,55 @@ public partial class MainWindow : Window
     }
 
     // ---- clock / weather ----
+    private bool trayVisible;
+    private long clockSlot = -1;
+
+    public void TrayVisible(bool visible)
+    {
+        trayVisible = visible;
+        if (visible) UpdateClock();
+        else ScheduleClock();
+    }
+
+    private void TimeChanged(object? sender, EventArgs e) =>
+        Dispatcher.InvokeAsync(() => { if (!closed) UpdateClock(); });
+
+    private void ScheduleClock()
+    {
+        var delay = countdown.NextTick(DateTime.UtcNow, popupShown, trayVisible);
+        if (closed || delay == null) { clock.Stop(); return; }
+        clock.Interval = delay.Value;
+        clock.Start();
+    }
+
     private void UpdateClock()
     {
-        var s = SettingsStore.Current;
-        var now = DateTime.Now;
-        string fmt = s.Use24Hour ? (s.ShowSeconds ? "HH:mm:ss" : "HH:mm") : (s.ShowSeconds ? "h:mm:ss tt" : "h:mm tt");
-        ClockText.Text = s.ShowTime ? now.ToString(fmt) : now.ToString("ddd d MMM");
-        UpdateTimer();
+        if (popupShown)
+        {
+            if (track?.Playing == true)
+            {
+                AdvancePosition();
+                UpdateProgressText();
+            }
+            var now = DateTime.Now;
+            var slot = now.Ticks / (!Options.ShowTime ? TimeSpan.TicksPerDay :
+                Options.ShowSeconds ? TimeSpan.TicksPerSecond : TimeSpan.TicksPerMinute);
+            if (slot != clockSlot)
+            {
+                clockSlot = slot;
+                string format = Options.Use24Hour ? (Options.ShowSeconds ? "HH:mm:ss" : "HH:mm")
+                    : (Options.ShowSeconds ? "h:mm:ss tt" : "h:mm tt");
+                ClockText.Text = now.ToString(Options.ShowTime ? format : "ddd d MMM");
+            }
+        }
+        if (countdown.Active) UpdateTimer();
+        ScheduleClock();
     }
 
     private void UpdateWeather(WeatherInfo w)
     {
         string key = WeatherIconKey(w.Condition);
+        RefreshIdleMode();
         WeatherIcon.Data = (Geometry)FindResource(key);
         WeatherIcon.Stroke = key is "LucideSun" or "LucideCloudLightning" ? WeatherWarm : WeatherCool;
         WeatherText.Text = WeatherService.FormatTemp(w.TempC);
@@ -515,113 +572,152 @@ public partial class MainWindow : Window
     private void RefreshIdleMode()
     {
         bool playing = track?.Playing == true;
-        bool showWx = SettingsStore.Current.ShowWeather && !playing;
+        bool showWx = weather.Last != null && !playing;
         MiniMusic.Visibility = playing ? Visibility.Visible : Visibility.Collapsed;
         WeatherGroup.Visibility = showWx ? Visibility.Visible : Visibility.Collapsed;
         MusicDot.Visibility = track != null && !playing ? Visibility.Visible : Visibility.Collapsed;
         if (playing && track != null)
         {
             MiniTitle.Text = string.IsNullOrWhiteSpace(track.Title) ? "Unknown title" : track.Title;
-            UpdateMiniLeft();
+            if (popupShown) UpdateMiniLeft();
         }
     }
 
+    private long lastLeft = -1, lastPosition = -1, lastDuration = -1;
     private void UpdateMiniLeft()
     {
         if (track == null) return;
         var left = dur - shown;
         if (left < TimeSpan.Zero) left = TimeSpan.Zero;
+        long seconds = left.Ticks / TimeSpan.TicksPerSecond;
+        if (seconds == lastLeft) return;
+        lastLeft = seconds;
         MiniLeft.Text = "−" + MediaService.Fmt(left);
     }
 
     // ---- countdown timer (native island timer: Windows exposes no API
     // for the Clock app's timers, so the island runs its own) ----
-    private DateTime? timerEndsAt;
-    private TimeSpan timerTotal;
+    private readonly Countdown countdown = new(SettingsStore.Current);
+    public event Action? TimerChanged;
+    public bool IsTimerPaused => countdown.Paused;
+    public bool HasTimer => countdown.Active;
+    public string TimerDisplay => TimerText.Text;
 
-    public bool IsTimerRunning => timerEndsAt.HasValue && timerEndsAt.Value > DateTime.UtcNow;
-    public TimeSpan TimerRemaining => IsTimerRunning ? timerEndsAt!.Value - DateTime.UtcNow : TimeSpan.Zero;
-
-    public void StartTimer(TimeSpan d)
+    public void StartFocus()
     {
-        if (d <= TimeSpan.Zero || d.TotalHours > 24) return;
-        timerTotal = d;
-        timerEndsAt = DateTime.UtcNow + d;
-        SettingsStore.Current.TimerMinutes = d.TotalMinutes;
-        SettingsStore.Current.TimerEndsAtUtc = timerEndsAt;
-        SettingsStore.Save();
-        UpdateTimer();
-        MorphToContent();
+        countdown.StartFocus(DateTime.UtcNow);
+        SaveTimer();
+        DeviceNotice(countdown.Phase, $"{Options.WorkMinutes} minutes · Timer controls in the tray");
+    }
+
+    public void StartTimer(TimeSpan duration)
+    {
+        if (countdown.Start(duration, DateTime.UtcNow)) SaveTimer();
+    }
+
+    public void ToggleTimerPause()
+    {
+        if (countdown.TogglePause(DateTime.UtcNow)) SaveTimer();
     }
 
     public void CancelTimer()
     {
-        timerEndsAt = null;
-        SettingsStore.Current.TimerEndsAtUtc = null;
-        SettingsStore.Save();
-        UpdateTimer();
-        MorphToContent();
+        countdown.Cancel();
+        SaveTimer();
     }
 
-    private void ResumeTimer()
+    private void SaveTimer()
     {
-        var ends = SettingsStore.Current.TimerEndsAtUtc;
-        if (ends.HasValue && ends.Value > DateTime.UtcNow)
-        {
-            timerEndsAt = ends.Value;
-            timerTotal = TimeSpan.FromMinutes(Math.Clamp(SettingsStore.Current.TimerMinutes, 1, 1440));
-            UpdateTimer();
-        }
-        else if (ends.HasValue)
-        {
-            SettingsStore.Current.TimerEndsAtUtc = null;
-            SettingsStore.Save();
-        }
+        SettingsStore.Save();
+        UpdateTimer();
+        ScheduleClock();
+        if (popupShown) MorphToContent();
     }
 
     private void UpdateTimer()
     {
-        if (IsTimerRunning)
+        var now = DateTime.UtcNow;
+        string phase = countdown.Remaining(now) == TimeSpan.Zero ? countdown.Phase : "";
+        if (countdown.AdvanceFocus(now))
         {
-            TimerGroup.Visibility = Visibility.Visible;
-            TimerText.Text = MediaService.Fmt(TimerRemaining);
+            SettingsStore.Save();
+            DeviceNotice(countdown.Phase, $"{Options.TimerMinutes} minutes · {phase} complete");
         }
-        else
+        if (countdown.TryFinish(now))
         {
-            if (timerEndsAt.HasValue) FinishTimer(); // reached zero since last tick
+            SettingsStore.Save();
+            MiniTitle.MaxWidth = 170;
+            WeatherCond.MaxWidth = 150;
             TimerGroup.Visibility = Visibility.Collapsed;
+            if (trayVisible) TimerChanged?.Invoke();
+            FinishTimer(phase.Length != 0);
+            return;
         }
+        MiniTitle.MaxWidth = countdown.Active ? 96 : 170;
+        WeatherCond.MaxWidth = countdown.Active ? 78 : 150;
+        TimerGroup.Visibility = countdown.Active ? Visibility.Visible : Visibility.Collapsed;
+        if (countdown.Active)
+        {
+            // Round up so the final second reads 0:01 all the way to the alarm.
+            var seconds = Math.Ceiling(countdown.Remaining(now).TotalSeconds);
+            string label = countdown.Phase;
+            TimerText.Text = (label.Length > 0 ? label + "  " : "") + (countdown.Paused ? "Paused " : "") + MediaService.Fmt(TimeSpan.FromSeconds(seconds));
+        }
+        if (trayVisible) TimerChanged?.Invoke();
     }
 
-    private void FinishTimer()
+    private void FinishTimer(bool focus)
     {
-        timerEndsAt = null;
-        SettingsStore.Current.TimerEndsAtUtc = null;
-        SettingsStore.Save();
         _ = Task.Run(() =>
         {
             try { for (int i = 0; i < 3; i++) { Console.Beep(880, 320); Thread.Sleep(180); } } catch { }
         });
-        OnNotif(new IslandNotification("Timer", "Time's up",
-            $"Your {MediaService.Fmt(timerTotal)} timer finished.", DateTime.Now));
+        if (!SettingsStore.Current.IslandEnabled) return;
+        var total = TimeSpan.FromMinutes(SettingsStore.Current.TimerMinutes);
+        OnNotif(new IslandNotification("Timer", focus ? "Focus complete" : "Time’s up",
+            focus ? "All four focus sessions finished." : $"Your {MediaService.Fmt(total)} timer finished.", DateTime.Now), force: true);
+        RestartHideClock();
     }
 
     // ---- media ----
-    private void OnTrack(TrackInfo? t)
+    private void ConfigureMedia()
+    {
+        if (!Options.IslandEnabled)
+        {
+            media?.Dispose();
+            media = null;
+            track = null;
+            trackKey = "";
+            StopProgress();
+            return;
+        }
+        if (media != null) return;
+        var source = new MediaService();
+        media = source;
+        source.Changed += song => OnTrack(source, song);
+        _ = source.StartAsync();
+    }
+
+    private void OnTrack(MediaService source, TrackInfo? t)
     {
         Dispatcher.BeginInvoke(() =>
         {
-            if (t == null && track == null) return; // nothing changed
-            bool wasPlaying = track?.Playing == true;
+            if (closed || media != source || (t == null && track == null)) return; // nothing changed
+            var previous = track;
+            var previousDuration = dur;
+            bool wasPlaying = previous?.Playing == true;
+            var oldArt = track?.Art;
+            if (wasPlaying) AdvancePosition();
             track = t;
             if (t != null)
             {
                 // Identity excludes duration: Spotify can report it as 0 briefly
                 // or revise it, which must never look like a track change.
-                string key = $"{t.Title}\0{t.Artist}\0{t.AppId}";
+                string key = previous != null && previous.Title == t.Title && previous.Artist == t.Artist &&
+                    previous.AppId == t.AppId ? trackKey : $"{t.Title}\0{t.Artist}\0{t.AppId}";
                 bool isNew = key != trackKey;
                 trackKey = key;
-                if (t.Duration > TimeSpan.Zero) dur = t.Duration;
+                if (isNew || t.Duration > TimeSpan.Zero) dur = t.Duration;
 
                 // Dead-timeline guard: some sources (Chrome above all) report
                 // Position=0 for the whole song while Duration is correct.
@@ -673,11 +769,21 @@ public partial class MainWindow : Window
                     Dbg.Log($"timeline snapped back: {shownBefore:F1}s -> {shown.TotalSeconds:F1}s " +
                             $"(server said {t.Position.TotalSeconds:F1}s, live={srvLive})");
 
+                // Pure timeline events need no layout, artwork or service updates.
+                if (previous != null && !isNew && wasPlaying == t.Playing && oldArt == t.Art)
+                {
+                    if (snapped || previousDuration != dur) UpdateProgressText();
+                    return;
+                }
                 if (isNew)
                 {
                     SongTitle.Text = string.IsNullOrWhiteSpace(t.Title) ? "Unknown title" : t.Title;
                     SongArtist.Text = string.IsNullOrWhiteSpace(t.Artist) ? FriendlyApp(t.AppId) : t.Artist;
                     SrcText.Text = FriendlyApp(t.AppId);
+                }
+                if (isNew || oldArt != t.Art)
+                {
+                    ApplyTheme();
                     if (t.Art != null)
                     {
                         // Crossfade the artwork instead of swapping it instantly.
@@ -690,11 +796,6 @@ public partial class MainWindow : Window
                     else ArtImage.Source = t.Art;
                 }
                 if (lastPlaying != t.Playing) { SetPlayIcon(t.Playing); lastPlaying = t.Playing; }
-                // Keep extrapolating while the island is hidden too: the position
-                // must be current the moment it pops up again, and the source's
-                // own timeline may be dead (Chrome reports 0).
-                if (t.Playing) { if (!progressTick.IsEnabled) progressTick.Start(); }
-                else progressTick.Stop();
 
                 RefreshIdleMode();
                 UpdateProgressText();
@@ -702,7 +803,7 @@ public partial class MainWindow : Window
                 // A player that just closed can send one last playing sample.
                 // Do not treat that echo as a new play or a resume.
                 bool echo = !isNew && (DateTime.UtcNow - musicEndedAt).TotalSeconds < 3;
-                if (current != State.Notification && current != State.Settings && t.Playing && !echo && (!wasPlaying || isNew))
+                if (current != State.Notification && current != State.Settings && t.Playing && !echo && (!wasPlaying || isNew) && CanShow())
                 {
                     // Expand for the new event, then settle back to the compact pill.
                     Show(State.Music);
@@ -722,11 +823,15 @@ public partial class MainWindow : Window
                 // Keep trackKey: a late echo of the closed track must still
                 // compare as the same song, not as a new one.
                 musicEndedAt = DateTime.UtcNow;
+                ApplyTheme();
                 musicTimer.Stop();
-                progressTick.Stop();
+                StopProgress();
+                ArtImage.Source = null;
                 RefreshIdleMode();
                 if (current == State.Music) Show(State.Idle);
             }
+            SyncAudio();
+            SyncLyrics();
         });
     }
 
@@ -746,33 +851,61 @@ public partial class MainWindow : Window
         var parts = id.Split('.'); return parts.Length > 0 ? parts[^1] : id;
     }
 
-    private void UpdateProgress()
+    private void StopProgress()
     {
-        if (track == null || !track.Playing) { progressTick.Stop(); return; }
+        progressTick.Stop();
+        if (!PlayedFraction.HasAnimatedProperties) return;
+        PlayedFraction.BeginAnimation(ScaleTransform.ScaleXProperty, null);
+    }
+
+    private void UpdateLyric(TimeSpan position)
+    {
+        string line = lyrics?.At(position) ?? "";
+        if (LyricLine.Text != line) LyricLine.Text = line;
+    }
+
+    private void AdvancePosition()
+    {
         var now = DateTime.UtcNow;
         // Monotonic local clock: always moves forward while playing, never jumps back.
         shown = ClampPos(shown + (now - lastTick), dur);
         lastTick = now;
-        UpdateProgressText();
     }
 
     private void UpdateProgressText()
     {
-        if (track == null) return;
+        if (track == null || !popupShown) return;
         // Only touch text for the view that is actually on screen.
         if (MusicView.Visibility == Visibility.Visible)
         {
-            double total = Math.Max(1, dur.TotalSeconds);
-            double targetVal = Math.Clamp(shown.TotalSeconds / total * 100, 0, 100);
-            if (track.Playing && Math.Abs(Progress.Value - targetVal) > 0.05)
+            progressTick.IsEnabled = lyrics != null && track.Playing;
+            if (lyrics != null) UpdateLyric(shown);
+
+            // The compositor advances a transform for the rest of the song.
+            // Re-anchor on a seek, duration change, pause or resume only.
+            double total = dur.TotalSeconds;
+            double fraction = total > 0 ? Math.Clamp(shown.TotalSeconds / total, 0, 1) : 0;
+            long length = dur.Ticks / TimeSpan.TicksPerSecond;
+            if (track.Playing && total > 0 && fraction < 1)
             {
-                // Glide the bar instead of stepping it 4x/sec.
-                Progress.BeginAnimation(System.Windows.Controls.Primitives.RangeBase.ValueProperty,
-                    new DoubleAnimation(targetVal, ScaledMs(300)));
+                if (!PlayedFraction.HasAnimatedProperties || length != lastDuration ||
+                    Math.Abs(PlayedFraction.ScaleX - fraction) * total > 0.5)
+                {
+                    var glide = new DoubleAnimation(fraction, 1, dur - shown);
+                    Timeline.SetDesiredFrameRate(glide, 20);
+                    PlayedFraction.BeginAnimation(ScaleTransform.ScaleXProperty, glide);
+                }
             }
-            else Progress.Value = targetVal;
-            PosText.Text = MediaService.Fmt(shown);
-            DurText.Text = MediaService.Fmt(dur);
+            else
+            {
+                if (PlayedFraction.HasAnimatedProperties) PlayedFraction.BeginAnimation(ScaleTransform.ScaleXProperty, null);
+                PlayedFraction.ScaleX = fraction;
+            }
+            long position = shown.Ticks / TimeSpan.TicksPerSecond;
+            if (lastPosition != position) PosText.Text = MediaService.Fmt(shown);
+            if (lastDuration != length) DurText.Text = MediaService.Fmt(dur);
+            lastPosition = position;
+            lastDuration = length;
         }
         if (track.Playing && IdleView.Visibility == Visibility.Visible) UpdateMiniLeft();
     }
@@ -794,9 +927,9 @@ public partial class MainWindow : Window
         };
     }
 
-    private async void Play_Click(object s, RoutedEventArgs e) { forceSnapUntil = DateTime.UtcNow.AddSeconds(3); await media.ToggleAsync(); }
-    private async void Next_Click(object s, RoutedEventArgs e) { forceSnapUntil = DateTime.UtcNow.AddSeconds(3); await media.NextAsync(); }
-    private async void Prev_Click(object s, RoutedEventArgs e) { forceSnapUntil = DateTime.UtcNow.AddSeconds(3); await media.PrevAsync(); }
+    private async void Play_Click(object s, RoutedEventArgs e) { forceSnapUntil = DateTime.UtcNow.AddSeconds(3); if (media != null) await media.ToggleAsync(); }
+    private async void Next_Click(object s, RoutedEventArgs e) { forceSnapUntil = DateTime.UtcNow.AddSeconds(3); if (media != null) await media.NextAsync(); }
+    private async void Prev_Click(object s, RoutedEventArgs e) { forceSnapUntil = DateTime.UtcNow.AddSeconds(3); if (media != null) await media.PrevAsync(); }
 
     // ---- notifications ----
     public void PreviewNotification() => OnNotif(new IslandNotification(
@@ -805,23 +938,22 @@ public partial class MainWindow : Window
     private void OnNotif(IslandNotification n, bool force = false)
     {
         if (!Dispatcher.CheckAccess()) { Dispatcher.BeginInvoke(() => OnNotif(n, force)); return; }
-        Dbg.Log($"island received app=[{n.AppName}] title=[{n.Title}]");
         if (!SettingsStore.Current.NotificationsEnabled && !force) return;
-        // Only a live session shows the island — unless this is an explicit
-        // preview, which wakes it so the user can actually see it.
+        // Local alarms and explicit previews can wake a hidden island.
         if (!popupShown)
         {
             if (!force) { Dbg.Log("notification suppressed: island is hidden"); return; }
             ShowPopup();
+            if (!popupShown) return;
         }
         NotifApp.Text = n.AppName;
         NotifTitle.Text = string.IsNullOrWhiteSpace(n.Title) ? "(no title)" : n.Title;
         NotifBody.Text = n.Body;
-        NotifLetter.Text = string.IsNullOrEmpty(n.AppName) ? "✉" : n.AppName.Trim()[..1].ToUpper();
+        NotifLetter.BeginAnimation(OpacityProperty, null);
+        NotifLetter.Text = string.IsNullOrWhiteSpace(n.AppName) ? "✉" : n.AppName.Trim()[..1].ToUpper();
         Show(State.Notification);
         notifTimer.Stop(); notifTimer.Start();
-        // Popup mode: the 5 s hide clock keeps running (or paused only by
-        // hover), so a notification never extends the popup lifetime.
+        // Ordinary Windows notifications do not restart the popup countdown.
     }
 
     private void ShowForTrackOrIdle()
@@ -833,8 +965,7 @@ public partial class MainWindow : Window
     private void HoverExpand(bool hover)
     {
         hovered = hover;
-        // Popup session: hovering pauses the clock; leaving gives a fresh 5 s
-        // of no hover, whatever view is showing.
+        // Leaving starts a fresh countdown for any card.
         if (popupShown)
         {
             if (hover) popupHide.Stop();
@@ -924,12 +1055,13 @@ public partial class MainWindow : Window
     private void SwapFinal(State s)
     {
         var target = ViewOf(s);
-        foreach (var v in Views())
+        foreach (var v in views)
         {
             v.Visibility = v == target ? Visibility.Visible : Visibility.Collapsed;
             if (v != target) ResetView(v);
         }
         target.Opacity = 0;
+        if (track?.Playing == true) AdvancePosition();
         UpdateProgressText();
         MorphToContent(animateContent: true);
     }
@@ -980,12 +1112,11 @@ public partial class MainWindow : Window
             return;
         }
 
-        // Expand eases out without overshoot, so growth stays monotonic.
-        // Minimize eases in-out so it settles gently.
+        // A short damped spring settles expansion. Keep fades and collapse monotonic.
         bool expanding = toW > fromW + 0.5 || toH > fromH + 0.5;
         var dur = ScaledMs(expanding ? 360 : 280);
         EasingFunctionBase ease = expanding
-            ? new CubicEase { EasingMode = EasingMode.EaseOut }
+            ? new ElasticEase { Oscillations = 1, Springiness = 8, EasingMode = EasingMode.EaseOut }
             : new CubicEase { EasingMode = EasingMode.EaseInOut };
         int mg = morphGen;
         var wAnim = new DoubleAnimation(fromW, toW, dur) { EasingFunction = ease };
@@ -1059,7 +1190,13 @@ public partial class MainWindow : Window
     protected override void OnClosed(EventArgs e)
     {
         try { UnregisterHotKey(new WindowInteropHelper(this).Handle, HOTKEY_ID); } catch { }
-        cts.Cancel(); media.Dispose(); base.OnClosed(e);
+        DisposeFeatures();
+        StopProgress();
+        clock.Stop();
+        notifs?.Dispose();
+        weather.Dispose();
+        media?.Dispose();
+        base.OnClosed(e);
     }
 
     private const int GWL_EXSTYLE = -20;

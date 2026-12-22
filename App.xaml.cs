@@ -14,7 +14,6 @@ public partial class App : System.Windows.Application
         if (!first) { Shutdown(); return; }
         base.OnStartup(e);
         SettingsStore.Load();
-        StartupHelper.SetEnabled(true); // forced: no opt-out, refreshes path after updates
         island = new MainWindow();
         island.Show();
 
@@ -26,6 +25,9 @@ public partial class App : System.Windows.Application
         };
         var menu = new System.Windows.Forms.ContextMenuStrip();
         menu.Items.Add("Show/Hide Island", null, (_, _) => island.ToggleIsland());
+        menu.Items.Add("Settings", null, (_, _) => island.OpenDashboard());
+        menu.Items.Add("File shelf", null, (_, _) => island.OpenShelf());
+        menu.Items.Add("Start focus session", null, (_, _) => island.StartFocus());
         menu.Items.Add("Preview notification", null, (_, _) => island.PreviewNotification());
         var timerMenu = new System.Windows.Forms.ToolStripMenuItem("Timer");
         foreach (int m in new[] { 1, 5, 10, 15, 25, 30, 45, 60 })
@@ -33,8 +35,29 @@ public partial class App : System.Windows.Application
             int mins = m; // capture for the closure
             timerMenu.DropDownItems.Add($"{mins} min", null, (_, _) => island.StartTimer(TimeSpan.FromMinutes(mins)));
         }
-        timerMenu.DropDownItems.Add("Cancel timer", null, (_, _) => island.CancelTimer());
+        timerMenu.DropDownItems.Add(new System.Windows.Forms.ToolStripSeparator());
+        var pause = timerMenu.DropDownItems.Add("Pause", null, (_, _) => island.ToggleTimerPause());
+        var cancel = timerMenu.DropDownItems.Add("Cancel timer", null, (_, _) => island.CancelTimer());
+        void RefreshTimerMenu()
+        {
+            timerMenu.Text = island.HasTimer ? $"Timer  ·  {island.TimerDisplay}" : "Timer";
+            pause.Text = island.IsTimerPaused ? "Resume" : "Pause";
+            pause.Enabled = cancel.Enabled = island.HasTimer;
+        }
+        menu.Opening += (_, _) => { island.TrayVisible(true); RefreshTimerMenu(); };
+        menu.Closed += (_, _) => island.TrayVisible(false);
+        island.TimerChanged += () => { if (menu.Visible) RefreshTimerMenu(); };
         menu.Items.Add(timerMenu);
+        var startup = new System.Windows.Forms.ToolStripMenuItem("Start with Windows");
+        menu.Opening += (_, _) => startup.Checked = StartupHelper.IsEnabled();
+        startup.Click += (_, _) =>
+        {
+            if (!StartupHelper.SetEnabled(!startup.Checked))
+                tray.ShowBalloonTip(4000, "DynIsland", "Could not update Windows startup. Run DynIsland.exe and try again.",
+                    System.Windows.Forms.ToolTipIcon.Warning);
+        };
+        menu.Items.Add(startup);
+        menu.ShowCheckMargin = true;
         menu.Items.Add("Exit", null, (_, _) => { tray.Visible = false; Shutdown(); });
         ThemeMenuItems(menu);
         tray.ContextMenuStrip = menu;

@@ -1,7 +1,6 @@
 using System.IO;
 using System.Runtime.InteropServices.WindowsRuntime;
 using System.Windows.Media.Imaging;
-using Windows.Foundation;
 using Windows.Media.Control;
 
 namespace DynIsland;
@@ -12,33 +11,46 @@ public class MediaService : IDisposable
 {
     private GlobalSystemMediaTransportControlsSessionManager? mgr;
     public event Action<TrackInfo?>? Changed;
-    private System.Threading.Timer? poll;
-    private string artKey = "";
-    private BitmapImage? artCache;
+    private System.Threading.Timer? poll, timeline;
+    private int timelineQueued;
+    private TrackInfo? previous;
+    private bool metadataInvalid;
+    private int pollSeconds;
+    private readonly object gate = new();
+    private bool running, pending, needMetadata;
+    private volatile bool disposed;
     private bool started;
-    private bool lastWasNull = true;
-    private int pushing, pending;
 
     public async Task StartAsync()
     {
-        if (started) return; // idempotent: no restart, no extra push
+        if (started || disposed) return; // idempotent: no restart, no extra push
         started = true;
         try { mgr = await GlobalSystemMediaTransportControlsSessionManager.RequestAsync(); }
         catch { started = false; return; }
-        if (mgr == null) { started = false; return; }
+        if (disposed || mgr == null) { started = false; mgr = null; return; }
+        timeline = new System.Threading.Timer(_ =>
+        {
+            Interlocked.Exchange(ref timelineQueued, 0);
+            RequestRead(false);
+        });
+        poll = new System.Threading.Timer(_ => RequestRead(true));
+        SetPoll(30);
         mgr.SessionsChanged += OnSessionsChanged;
         mgr.CurrentSessionChanged += OnCurrentSessionChanged;
-        HookSession(mgr.GetCurrentSession());
-        // Backstop poll only; session events push updates on their own.
-        poll = new System.Threading.Timer(_ => _ = PushAsync(), null, 3000, 3000);
-        await PushAsync();
+        RequestRead(true);
     }
 
-    private void OnSessionsChanged(GlobalSystemMediaTransportControlsSessionManager s, SessionsChangedEventArgs a) => _ = PushAsync();
-    private void OnCurrentSessionChanged(GlobalSystemMediaTransportControlsSessionManager s, CurrentSessionChangedEventArgs a) => _ = PushAsync();
+    private void SetPoll(int seconds)
+    {
+        if (seconds == pollSeconds || disposed) return;
+        poll?.Change(seconds * 1000, seconds * 1000);
+        pollSeconds = seconds;
+    }
+
+    private void OnSessionsChanged(GlobalSystemMediaTransportControlsSessionManager s, SessionsChangedEventArgs a) => RequestRead(true);
+    private void OnCurrentSessionChanged(GlobalSystemMediaTransportControlsSessionManager s, CurrentSessionChangedEventArgs a) => RequestRead(true);
 
     private GlobalSystemMediaTransportControlsSession? current;
-    private GlobalSystemMediaTransportControlsSession? closedSession;
     private void HookSession(GlobalSystemMediaTransportControlsSession? s)
     {
         if (ReferenceEquals(current, s)) return; // same session: keep existing hooks
@@ -46,7 +58,6 @@ public class MediaService : IDisposable
         current = s;
         if (current != null)
         {
-            closedSession = null; // a live session replaces the remembered closed one
             current.MediaPropertiesChanged += OnMediaProp;
             current.PlaybackInfoChanged += OnPlayback;
             current.TimelinePropertiesChanged += OnTimeline;
@@ -61,78 +72,136 @@ public class MediaService : IDisposable
         current.TimelinePropertiesChanged -= OnTimeline;
     }
 
-    private void OnMediaProp(GlobalSystemMediaTransportControlsSession s, MediaPropertiesChangedEventArgs a) => _ = PushAsync();
-    private void OnPlayback(GlobalSystemMediaTransportControlsSession s, PlaybackInfoChangedEventArgs a) => _ = PushAsync();
-    private void OnTimeline(GlobalSystemMediaTransportControlsSession s, TimelinePropertiesChangedEventArgs a) => _ = PushAsync();
-
-    /// <summary>Coalesces overlapping pushes: at most one media read runs at a
-    /// time, and events that arrive during a read trigger one follow-up read.</summary>
-    private async Task PushAsync()
+    private void OnMediaProp(GlobalSystemMediaTransportControlsSession s, MediaPropertiesChangedEventArgs a) => RequestRead(true);
+    private void OnPlayback(GlobalSystemMediaTransportControlsSession s, PlaybackInfoChangedEventArgs a) => RequestRead(false);
+    private void OnTimeline(GlobalSystemMediaTransportControlsSession s, TimelinePropertiesChangedEventArgs a)
     {
-        Interlocked.Exchange(ref pending, 1);
-        if (Interlocked.Exchange(ref pushing, 1) == 1) return; // the active push reruns
-        try
-        {
-            while (Interlocked.Exchange(ref pending, 0) == 1)
-                await PushCoreAsync();
-        }
-        finally { Interlocked.Exchange(ref pushing, 0); }
+        // Some players report a position every frame. Sample the newest position
+        // at most five times a second. Transport and track changes stay immediate.
+        if (!disposed && Interlocked.Exchange(ref timelineQueued, 1) == 0)
+            timeline?.Change(200, Timeout.Infinite);
     }
 
-    private async Task PushCoreAsync()
+    // One reader owns the session hooks and cache. A burst of callbacks queues
+    // at most one more pass. A timeline event cannot overwrite a metadata request.
+    private void RequestRead(bool metadata)
     {
-        try
+        lock (gate)
         {
-            if (mgr == null) return;
-            var sess = mgr.GetCurrentSession();
-            if (sess == null)
+            if (disposed) return;
+            needMetadata |= metadata;
+            pending = true;
+            if (running) return;
+            running = true;
+        }
+        _ = Task.Run(DrainAsync);
+    }
+
+    private async Task DrainAsync()
+    {
+        while (true)
+        {
+            bool metadata;
+            lock (gate)
             {
-                // No current session: remember the one that ended so a late
-                // sample from the closing player cannot look like a new track.
-                if (current != null) { closedSession = current; HookSession(null); }
-                if (!lastWasNull) { lastWasNull = true; Changed?.Invoke(null); }
-                return;
+                if (disposed || !pending)
+                {
+                    running = false;
+                    if (!disposed) return;
+                    break;
+                }
+                metadata = needMetadata;
+                pending = needMetadata = false;
             }
-            if (ReferenceEquals(sess, closedSession)) return; // stale session of a closed player
-            HookSession(sess);
-            // Sample playback state FIRST: artwork decoding below awaits I/O and
-            // would otherwise make the position sample stale by the time we send it.
-            var info = sess.GetPlaybackInfo();
-            var time = sess.GetTimelineProperties();
-            bool playing = info.PlaybackStatus == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing;
-            TimeSpan pos = time.Position, dur = time.EndTime - time.StartTime;
-            var props = await sess.TryGetMediaPropertiesAsync();
-            // The player may have closed while we awaited its properties.
-            if (!ReferenceEquals(mgr.GetCurrentSession(), sess)) return;
-            string title = props.Title ?? "", artist = props.Artist ?? "";
+            try { await ReadAsync(metadata); }
+            catch (Exception ex) { Dbg.Log(ex.GetType().Name); }
+        }
+        ReleaseSession();
+    }
+
+    private void ClearTrack()
+    {
+        if (previous == null) return;
+        previous = null;
+        if (!disposed) Changed?.Invoke(null);
+    }
+
+    private async Task ReadAsync(bool metadata)
+    {
+        var manager = mgr;
+        if (manager == null || disposed) return;
+        var session = manager.GetCurrentSession();
+        bool switched = !ReferenceEquals(session, current);
+        if (switched || metadata) metadataInvalid = true;
+        HookSession(session);
+        if (session == null)
+        {
+            SetPoll(30);
+            ClearTrack();
+            return;
+        }
+
+        var last = previous;
+        bool playing = session.GetPlaybackInfo().PlaybackStatus == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing;
+        SetPoll(playing ? 3 : 15);
+        string title, artist, appId;
+        BitmapImage? art;
+        if (metadataInvalid || last == null || playing != last.Playing)
+        {
+            var props = await session.TryGetMediaPropertiesAsync();
+            if (disposed || !ReferenceEquals(manager.GetCurrentSession(), session)) return;
+            title = props.Title ?? "";
+            artist = props.Artist ?? "";
             if (string.IsNullOrWhiteSpace(title) && string.IsNullOrWhiteSpace(artist))
             {
-                if (!lastWasNull) { lastWasNull = true; Changed?.Invoke(null); }
+                ClearTrack();
                 return;
             }
-            BitmapImage? art = null;
-            string key = $"{title}\0{artist}";
-            try
+            appId = session.SourceAppUserModelId;
+            art = !switched && last?.Title == title && last.Artist == artist && last.AppId == appId ? last.Art : null;
+            if (art == null && props.Thumbnail is { } thumbnail)
             {
-                // Decode artwork once per track; reusing the cached image also
-                // avoids flicker from reassigning Image.Source every poll.
-                if (props.Thumbnail != null && key != artKey)
+                try
                 {
-                    using var ras = await props.Thumbnail.OpenReadAsync();
-                    using var ms = new MemoryStream();
-                    using var ns = ras.AsStreamForRead();
-                    await ns.CopyToAsync(ms); ms.Seek(0, SeekOrigin.Begin);
-                    var bmp = new BitmapImage();
-                    bmp.BeginInit(); bmp.CacheOption = BitmapCacheOption.OnLoad; bmp.DecodePixelWidth = 96; bmp.StreamSource = ms; bmp.EndInit(); bmp.Freeze();
-                    artCache = bmp; artKey = key;
+                    using var input = await thumbnail.OpenReadAsync();
+                    using var stream = input.AsStreamForRead();
+                    var image = new BitmapImage();
+                    image.BeginInit();
+                    image.CacheOption = BitmapCacheOption.OnLoad;
+                    image.DecodePixelWidth = 96;
+                    image.StreamSource = stream;
+                    image.EndInit();
+                    image.Freeze();
+                    art = image;
                 }
-                art = key == artKey ? artCache : null;
+                catch (Exception ex) { Dbg.Log(ex.GetType().Name); }
+                if (disposed || !ReferenceEquals(manager.GetCurrentSession(), session)) return;
             }
-            catch { }
-            lastWasNull = false;
-            Changed?.Invoke(new TrackInfo(title, artist, sess.SourceAppUserModelId, pos, dur, playing, art, DateTime.UtcNow));
         }
-        catch { }
+        else
+        {
+            title = last.Title;
+            artist = last.Artist;
+            appId = last.AppId;
+            art = last.Art;
+        }
+
+        // Sample after thumbnail I/O so the reported position is fresh.
+        var time = session.GetTimelineProperties();
+        var position = time.Position;
+        var duration = time.EndTime - time.StartTime;
+        metadataInvalid = false;
+        var stamp = DateTime.UtcNow;
+        if (!switched && last != null && last.Playing == playing && last.Duration == duration &&
+            last.Title == title && last.Artist == artist && last.AppId == appId && last.Art == art)
+        {
+            if (!playing && position == last.Position) return;
+            // Preserve the three-second heartbeat for players with stalled timelines.
+            if (playing && stamp - last.Stamp < TimeSpan.FromMilliseconds(200)
+                && Math.Abs((position - last.Position).TotalSeconds) < 0.5) return;
+        }
+        previous = new TrackInfo(title, artist, appId, position, duration, playing, art, stamp);
+        if (!disposed) Changed?.Invoke(previous);
     }
 
     public async Task ToggleAsync() { try { var s = mgr?.GetCurrentSession(); if (s != null) await s.TryTogglePlayPauseAsync(); } catch { } }
@@ -141,19 +210,35 @@ public class MediaService : IDisposable
 
     public void Dispose()
     {
+        bool release;
+        var manager = mgr;
+        lock (gate)
+        {
+            if (disposed) return;
+            disposed = true;
+            release = !running;
+        }
+        timeline?.Dispose();
         poll?.Dispose();
+        Changed = null;
         try
         {
-            if (mgr != null)
+            if (manager != null)
             {
-                mgr.SessionsChanged -= OnSessionsChanged;
-                mgr.CurrentSessionChanged -= OnCurrentSessionChanged;
+                manager.SessionsChanged -= OnSessionsChanged;
+                manager.CurrentSessionChanged -= OnCurrentSessionChanged;
             }
-            UnhookCurrent();
-            current = null; mgr = null;
-            artCache = null; artKey = "";
         }
-        catch { }
+        catch (Exception ex) { Dbg.Log(ex.GetType().Name); }
+        if (release) ReleaseSession();
+    }
+
+    private void ReleaseSession()
+    {
+        try { UnhookCurrent(); } catch (Exception ex) { Dbg.Log(ex.GetType().Name); }
+        current = null;
+        previous = null;
+        mgr = null;
     }
 
     public static string Fmt(TimeSpan t) => t.TotalHours >= 1 ? $"{(int)t.TotalHours}:{(int)t.Minutes:00}:{(int)t.Seconds:00}" : $"{(int)t.Minutes}:{(int)t.Seconds:00}";

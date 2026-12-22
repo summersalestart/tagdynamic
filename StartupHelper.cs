@@ -7,19 +7,34 @@ public static class StartupHelper
     private const string Key = @"SOFTWARE\Microsoft\Windows\CurrentVersion\Run";
     private const string Name = "DynIsland";
 
-    public static void SetEnabled(bool on)
+    // The registry is authoritative, including for installations of older versions.
+    public static bool IsEnabled()
     {
         try
         {
-            using var k = Registry.CurrentUser.CreateSubKey(Key, true);
-            if (k == null) return;
+            using var key = Registry.CurrentUser.OpenSubKey(Key);
+            return key?.GetValue(Name) is string { Length: > 0 };
+        }
+        catch { return false; }
+    }
+
+    public static bool SetEnabled(bool on)
+    {
+        try
+        {
+            using var key = Registry.CurrentUser.CreateSubKey(Key, true);
+            if (key == null) return false;
             if (on)
             {
-                string exe = Environment.ProcessPath ?? System.Diagnostics.Process.GetCurrentProcess().MainModule?.FileName ?? "";
-                if (!string.IsNullOrEmpty(exe)) k.SetValue(Name, $"\"{exe}\" --hidden");
+                var exe = Environment.ProcessPath;
+                if (string.IsNullOrEmpty(exe) ||
+                    string.Equals(System.IO.Path.GetFileName(exe), "dotnet.exe", StringComparison.OrdinalIgnoreCase))
+                    return false;
+                key.SetValue(Name, $"\"{exe}\" --hidden");
             }
-            else k.DeleteValue(Name, false);
+            else key.DeleteValue(Name, false);
+            return true;
         }
-        catch { }
+        catch { return false; }
     }
 }
