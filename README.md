@@ -1,7 +1,7 @@
 ﻿<picture>
   <source media="(prefers-color-scheme: dark)" srcset="./dark.png">
   <source media="(prefers-color-scheme: light)" srcset="./light.png">
-  <img src="./light.png" alt="Your image">
+  <img src="./light.png" alt="image">
 </picture>
 
 <p align="center">
