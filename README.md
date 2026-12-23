@@ -1,6 +1,6 @@
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="./dark.png">
-  <source media="(prefers-color-scheme: light)" srcset="./light.png">
+  <source media="(prefers-color-scheme: dark)" srcset="./tag-banner-dark.png">
+  <source media="(prefers-color-scheme: light)" srcset="./tag-banner-light.png">
   <img src="./tag-banner-light.png" alt="tag, a dynamic island for Windows">
 </picture>
 
