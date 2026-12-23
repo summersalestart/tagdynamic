@@ -1,8 +1,8 @@
-using System.IO;
+﻿using System.IO;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
-namespace DynIsland;
+namespace tag;
 
 public class AppSettings
 {
@@ -35,7 +35,7 @@ public class AppSettings
 
 public static class SettingsStore
 {
-    private static readonly string Dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "DynIsland");
+    private static readonly string Dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "tag");
     private static readonly string Path_ = System.IO.Path.Combine(Dir, "settings.json");
     // AllowNamedFloatingPointLiterals: ManualLat/ManualLon use NaN for "not set",
     // and the default writer throws on NaN (which silently broke every save).

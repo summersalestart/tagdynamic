@@ -1,7 +1,7 @@
-using System.Net.Http;
+﻿using System.Net.Http;
 using System.Text.Json;
 
-namespace DynIsland;
+namespace tag;
 
 public record WeatherInfo(double TempC, string Condition, string Icon, string Place);
 
@@ -25,7 +25,7 @@ public static class WeatherCodes
         85 or 86 => ("Snow Showers", "\u2744"),
         95 => ("Thunderstorm", "\u26A1"),
         96 or 99 => ("Storm + Hail", "\u26A1"),
-        _ => ("—", "\u2601"),
+        _ => ("â€”", "\u2601"),
     };
 }
 
@@ -98,5 +98,5 @@ public class WeatherService
     }
 
     public static string FormatTemp(double c) =>
-        SettingsStore.Current.UseFahrenheit ? $"{c * 9 / 5 + 32:F0}°F" : $"{c:F0}°C";
+        SettingsStore.Current.UseFahrenheit ? $"{c * 9 / 5 + 32:F0}Â°F" : $"{c:F0}Â°C";
 }

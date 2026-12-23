@@ -1,11 +1,11 @@
-using Microsoft.Win32;
+﻿using Microsoft.Win32;
 
-namespace DynIsland;
+namespace tag;
 
 public static class StartupHelper
 {
     private const string Key = @"SOFTWARE\Microsoft\Windows\CurrentVersion\Run";
-    private const string Name = "DynIsland";
+    private const string Name = "tag";
 
     public static void SetEnabled(bool on)
     {

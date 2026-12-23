@@ -8,8 +8,8 @@
     <UseWPF>true</UseWPF>
     <UseWindowsForms>true</UseWindowsForms>
     <EnableWindowsTargeting>true</EnableWindowsTargeting>
-    <AssemblyName>DynIsland</AssemblyName>
-    <RootNamespace>DynIsland</RootNamespace>
+    <AssemblyName>tag</AssemblyName>
+    <RootNamespace>tag</RootNamespace>
     <Version>1.0.0</Version>
     <ApplicationIcon>dyn.ico</ApplicationIcon>
     <PublishSingleFile>false</PublishSingleFile>

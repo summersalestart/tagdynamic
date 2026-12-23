@@ -1,14 +1,14 @@
-using System.IO;
+﻿using System.IO;
 
-namespace DynIsland;
+namespace tag;
 
 /// <summary>Tiny capped file log for diagnosing notification capture.
-/// %AppData%\DynIsland\notif-debug.log</summary>
+/// %AppData%\tag\notif-debug.log</summary>
 public static class Dbg
 {
     private static readonly string P = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
-        "DynIsland", "notif-debug.log");
+        "tag", "notif-debug.log");
 
     public static string LogPath => P;
 

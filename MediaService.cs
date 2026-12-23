@@ -1,10 +1,10 @@
-using System.IO;
+﻿using System.IO;
 using System.Runtime.InteropServices.WindowsRuntime;
 using System.Windows.Media.Imaging;
 using Windows.Foundation;
 using Windows.Media.Control;
 
-namespace DynIsland;
+namespace tag;
 
 public record TrackInfo(string Title, string Artist, string AppId, TimeSpan Position, TimeSpan Duration, bool Playing, BitmapImage? Art, DateTime Stamp);
 

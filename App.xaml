@@ -1,7 +1,7 @@
-﻿<Application x:Class="DynIsland.App"
+﻿<Application x:Class="tag.App"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-             xmlns:local="clr-namespace:DynIsland">
+             xmlns:local="clr-namespace:tag">
     <Application.Resources>
         <!-- Shared palette: the pill and the settings window use the same colors. -->
         <SolidColorBrush x:Key="IslandGreen" Color="#1ED760"/>

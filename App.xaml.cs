@@ -1,6 +1,6 @@
 ﻿using System.Windows;
 
-namespace DynIsland;
+namespace tag;
 
 public partial class App : System.Windows.Application
 {
@@ -10,7 +10,7 @@ public partial class App : System.Windows.Application
 
     protected override void OnStartup(System.Windows.StartupEventArgs e)
     {
-        single = new System.Threading.Mutex(true, "DynIsland_SingleInstance", out bool first);
+        single = new System.Threading.Mutex(true, "tag_SingleInstance", out bool first);
         if (!first) { Shutdown(); return; }
         base.OnStartup(e);
         SettingsStore.Load();

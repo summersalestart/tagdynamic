@@ -8,7 +8,7 @@ using System.Windows.Threading;
 using System.Windows.Input;
 using Microsoft.Win32;
 
-namespace DynIsland;
+namespace tag;
 
 public partial class MainWindow : Window
 {
@@ -339,7 +339,7 @@ public partial class MainWindow : Window
     // Largest fixed window: widest pill (music at 140%) and tallest pill
     // (settings at 140%) plus outer padding. CenterNow shrinks it to the
     // logical screen when the screen is smaller (high display scaling).
-    private const double MaxWindowWidth = 768, MaxWindowHeight = 272;
+    private const double MaxWindowWidth = 768, MaxWindowHeight = 544;
     private const double MinPillWidth = 446; // unscaled width of the quick settings view
 
     /// <summary>Software rendering (tier 0/1: RDP, old GPUs, power-saver)
@@ -800,7 +800,7 @@ public partial class MainWindow : Window
 
     // ---- notifications ----
     public void PreviewNotification() => OnNotif(new IslandNotification(
-        "Preview App", "Hello from DynIsland", "This is how notifications will look.", DateTime.Now), force: true);
+        "Preview App", "Hello from tag", "This is how notifications will look.", DateTime.Now), force: true);
 
     private void OnNotif(IslandNotification n, bool force = false)
     {

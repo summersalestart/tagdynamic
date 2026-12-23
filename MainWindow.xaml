@@ -1,9 +1,9 @@
-﻿<Window x:Class="DynIsland.MainWindow"
+﻿<Window x:Class="tag.MainWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="tag" WindowStyle="None" AllowsTransparency="True"
         Background="Transparent" ShowInTaskbar="False" Topmost="True"
-        ResizeMode="NoResize" Width="768" Height="272"
+        ResizeMode="NoResize" Width="768" Height="544"
         ShowActivated="False" Focusable="False">
   <Window.Resources>
     <!-- Lucide icons (https://lucide.dev, ISC license): 24x24 stroke icons. -->
@@ -20,6 +20,44 @@
     <Geometry x:Key="LucideCloudSnow">M17.5 15 H9 A7 7 0 1 1 15.71 6 H17.5 A4.5 4.5 0 1 1 17.5 15 Z M8 19 V20 M12 18 V20 M16 19 V20</Geometry>
     <Geometry x:Key="LucideCloudLightning">M17.5 15 H9 A7 7 0 1 1 15.71 6 H17.5 A4.5 4.5 0 1 1 17.5 15 Z M13 17 L10 21 H13 L11 24</Geometry>
     <Geometry x:Key="LucideCloudFog">M17.5 14 H9 A7 7 0 1 1 15.71 5 H17.5 A4.5 4.5 0 1 1 17.5 14 Z M5 18 H19 M7 21 H17</Geometry>
+    <Geometry x:Key="LucideClock">M22 12 A10 10 0 1 1 2 12 A10 10 0 1 1 22 12 Z M12 7 V12 L15.5 14</Geometry>
+    <Geometry x:Key="LucideHourglass">M5 2 H19 M5 22 H19 M6 2 L12 12 L6 22 M18 2 L12 12 L18 22</Geometry>
+    <Geometry x:Key="LucideThermometer">M14 4 V14.5 A4 4 0 1 1 10 14.5 V4 A2 2 0 0 1 14 4 Z</Geometry>
+    <Geometry x:Key="LucideBell">M10.3 21 A2 2 0 0 0 13.7 21 M3.3 15.3 A1 1 0 0 0 4 17 H20 A1 1 0 0 0 20.7 15.3 C19.4 14 18 12.5 18 8 A6 6 0 0 0 6 8 C6 12.5 4.6 14 3.3 15.3 Z</Geometry>
+
+    <!-- iOS Control Center toggle tile: fixed-width rounded square, lucide icon
+         that lights green when on, label underneath. -->
+    <Style x:Key="CcTile" TargetType="CheckBox">
+      <Setter Property="Width" Value="84"/>
+      <Setter Property="Margin" Value="0,2,8,2"/>
+      <Setter Property="FontSize" Value="10"/>
+      <Setter Property="Foreground" Value="#9A9AA3"/>
+      <Setter Property="Focusable" Value="False"/>
+      <Setter Property="Cursor" Value="Hand"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="CheckBox">
+            <Border x:Name="Tile" Background="#1B1B21" CornerRadius="14" Padding="8,9">
+              <StackPanel>
+                <Path x:Name="Ico" Data="{TemplateBinding Tag}" Stroke="#8A8A93" StrokeThickness="1.8"
+                      Width="18" Height="18" Stretch="Uniform" HorizontalAlignment="Center"/>
+                <ContentPresenter HorizontalAlignment="Center" Margin="0,5,0,0"/>
+              </StackPanel>
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsChecked" Value="True">
+                <Setter TargetName="Tile" Property="Background" Value="#16241A"/>
+                <Setter TargetName="Ico" Property="Stroke" Value="{StaticResource IslandGreen}"/>
+                <Setter Property="Foreground" Value="White"/>
+              </Trigger>
+              <Trigger Property="IsEnabled" Value="False">
+                <Setter Property="Opacity" Value="0.4"/>
+              </Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
     <!-- Chromeless buttons: no background/border ever, only opacity feedback -->
     <Style x:Key="IslandBtn" TargetType="Button">
       <Setter Property="Background" Value="Transparent"/><Setter Property="Foreground" Value="White"/>
@@ -215,9 +253,9 @@
             <TextBlock Text="TIME" Foreground="{StaticResource IslandTextMuted}" FontSize="10" FontWeight="SemiBold"
                        VerticalAlignment="Center"/>
             <WrapPanel Grid.Column="1">
-              <CheckBox x:Name="P_Time" Style="{StaticResource IslandSwitch}" Margin="0,3,16,3" Click="SettingsToggle_Click"><TextBlock Text="Time" Width="70"/></CheckBox>
-              <CheckBox x:Name="P_Hour24" Style="{StaticResource IslandSwitch}" Margin="0,3,16,3" Click="SettingsToggle_Click"><TextBlock Text="24-hour" Width="64"/></CheckBox>
-              <CheckBox x:Name="P_Sec" Style="{StaticResource IslandSwitch}" Margin="0,3,16,3" Click="SettingsToggle_Click"><TextBlock Text="Seconds" Width="50"/></CheckBox>
+              <CheckBox x:Name="P_Time" Style="{StaticResource CcTile}" Tag="{StaticResource LucideClock}" Click="SettingsToggle_Click"><TextBlock Text="Time"/></CheckBox>
+              <CheckBox x:Name="P_Hour24" Style="{StaticResource CcTile}" Tag="{StaticResource LucideHourglass}" Click="SettingsToggle_Click"><TextBlock Text="24-hour"/></CheckBox>
+              <CheckBox x:Name="P_Sec" Style="{StaticResource CcTile}" Tag="{StaticResource LucideTimer}" Click="SettingsToggle_Click"><TextBlock Text="Seconds"/></CheckBox>
             </WrapPanel>
           </Grid>
           <Grid Margin="0,0,0,5">
@@ -225,8 +263,8 @@
             <TextBlock Text="WEATHER" Foreground="{StaticResource IslandTextMuted}" FontSize="10" FontWeight="SemiBold"
                        VerticalAlignment="Center"/>
             <WrapPanel Grid.Column="1">
-              <CheckBox x:Name="P_Weather" Style="{StaticResource IslandSwitch}" Margin="0,3,16,3" Click="SettingsToggle_Click"><TextBlock Text="Weather" Width="70"/></CheckBox>
-              <CheckBox x:Name="P_F" Style="{StaticResource IslandSwitch}" Margin="0,3,16,3" Click="SettingsToggle_Click"><TextBlock Text="Fahrenheit" Width="64"/></CheckBox>
+              <CheckBox x:Name="P_Weather" Style="{StaticResource CcTile}" Tag="{StaticResource LucideCloud}" Click="SettingsToggle_Click"><TextBlock Text="Weather"/></CheckBox>
+              <CheckBox x:Name="P_F" Style="{StaticResource CcTile}" Tag="{StaticResource LucideThermometer}" Click="SettingsToggle_Click"><TextBlock Text="Fahrenheit"/></CheckBox>
             </WrapPanel>
           </Grid>
           <Grid Margin="0,0,0,5">
@@ -234,7 +272,7 @@
             <TextBlock Text="MEDIA" Foreground="{StaticResource IslandTextMuted}" FontSize="10" FontWeight="SemiBold"
                        VerticalAlignment="Center"/>
             <WrapPanel Grid.Column="1">
-              <CheckBox x:Name="P_Controls" Style="{StaticResource IslandSwitch}" Margin="0,3,16,3" Click="SettingsToggle_Click"><TextBlock Text="Controls" Width="70"/></CheckBox>
+              <CheckBox x:Name="P_Controls" Style="{StaticResource CcTile}" Tag="{StaticResource LucideMusic}" Click="SettingsToggle_Click"><TextBlock Text="Controls"/></CheckBox>
             </WrapPanel>
           </Grid>
           <Grid Margin="0,0,0,5">
@@ -242,7 +280,7 @@
             <TextBlock Text="ALERTS" Foreground="{StaticResource IslandTextMuted}" FontSize="10" FontWeight="SemiBold"
                        VerticalAlignment="Center"/>
             <WrapPanel Grid.Column="1">
-              <CheckBox x:Name="P_Notif" Style="{StaticResource IslandSwitch}" Margin="0,3,16,3" Click="SettingsToggle_Click"><TextBlock Text="Notifications" Width="70"/></CheckBox>
+              <CheckBox x:Name="P_Notif" Style="{StaticResource CcTile}" Tag="{StaticResource LucideBell}" Click="SettingsToggle_Click"><TextBlock Text="Notifications"/></CheckBox>
             </WrapPanel>
           </Grid>
           <Border Height="1" Background="{StaticResource IslandHairline}" Margin="0,5,0,8"/>
