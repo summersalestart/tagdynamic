@@ -1,4 +1,4 @@
-﻿using System.Diagnostics;
+using System.Diagnostics;
 using System.Text.RegularExpressions;
 using System.Windows.Automation;
 using Windows.UI.Notifications;
@@ -25,7 +25,7 @@ public class NotificationService
 
         // Path 1 (best effort): official API. Requires package identity +
         // userNotificationListener capability, so it silently fails for a plain
-        // unpackaged exe â€” the UIA watcher below is the real workhorse.
+        // unpackaged exe — the UIA watcher below is the real workhorse.
         UserNotificationListener? listener = null;
         try
         {
@@ -118,7 +118,7 @@ public class NotificationService
                 {
                     var texts = binding.GetTextElements().Select(t => t.Text ?? "").Where(t => !string.IsNullOrWhiteSpace(t)).ToList();
                     if (texts.Count > 0) title = texts[0];
-                    if (texts.Count > 1) body = string.Join("  Â·  ", texts.Skip(1));
+                    if (texts.Count > 1) body = string.Join("  ·  ", texts.Skip(1));
                 }
             }
             catch { }
@@ -211,7 +211,7 @@ public class NotificationService
 
             string app = texts[0];
             string title = texts.Count > 1 ? texts[1] : "";
-            string body = texts.Count > 2 ? string.Join("  Â·  ", texts.Skip(2)) : "";
+            string body = texts.Count > 2 ? string.Join("  ·  ", texts.Skip(2)) : "";
             if (app.Equals("tag", StringComparison.OrdinalIgnoreCase)) return true;
             Emit(app, title, body);
             return true;
@@ -219,7 +219,7 @@ public class NotificationService
         catch { return false; }
     }
 
-    // ---------- Path 2b: snapshot poll â€” catches toasts the event watcher missed ----------
+    // ---------- Path 2b: snapshot poll — catches toasts the event watcher missed ----------
     private static readonly PropertyCondition TextCondition =
         new(AutomationElement.ControlTypeProperty, ControlType.Text);
     private readonly Dictionary<IntPtr, DateTime> toastHandles = new();
@@ -283,7 +283,7 @@ public class NotificationService
                             if (toastHandles.Count > 300) toastHandles.Clear();
                         }
                     }
-                    // else: content not populated yet â€” retry on the next sweep.
+                    // else: content not populated yet — retry on the next sweep.
                 }
                 catch { }
             }
@@ -317,6 +317,6 @@ public class NotificationService
     private static string Trunc(string s, int n)
     {
         if (string.IsNullOrEmpty(s)) return "";
-        return s.Length <= n ? s : s[..(n - 1)] + "â€¦";
+        return s.Length <= n ? s : s[..(n - 1)] + "…";
     }
 }
