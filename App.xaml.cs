@@ -27,6 +27,7 @@ public partial class App : System.Windows.Application
         };
         var menu = new System.Windows.Forms.ContextMenuStrip();
         menu.Items.Add("Show/Hide Island", null, (_, _) => island.ToggleIsland());
+        menu.Items.Add(new System.Windows.Forms.ToolStripSeparator());
         menu.Items.Add("Preview notification", null, (_, _) => island.PreviewNotification());
         var timerMenu = new System.Windows.Forms.ToolStripMenuItem("Timer");
         foreach (int m in new[] { 1, 5, 10, 15, 25, 30, 45, 60 })
@@ -36,23 +37,32 @@ public partial class App : System.Windows.Application
         }
         timerMenu.DropDownItems.Add("Cancel timer", null, (_, _) => island.CancelTimer());
         menu.Items.Add(timerMenu);
-        var startMenu = new System.Windows.Forms.ToolStripMenuItem("Start with Windows")
-        {
-            Checked = SettingsStore.Current.AutoStart,
-        };
+        // State is written into the label: the menu hides check marks
+        // (ShowImageMargin is off), so Checked alone would show nothing.
+        var startMenu = new System.Windows.Forms.ToolStripMenuItem(StartupLabel(SettingsStore.Current.AutoStart));
         startMenu.Click += (_, _) =>
         {
             bool on = !SettingsStore.Current.AutoStart;
             SettingsStore.Current.AutoStart = on;
             SettingsStore.Save();
             StartupHelper.SetEnabled(on);
-            startMenu.Checked = on;
+            startMenu.Text = StartupLabel(on);
+            startMenu.ForeColor = StartupColor(on);
         };
         menu.Items.Add(startMenu);
+        menu.Items.Add(new System.Windows.Forms.ToolStripSeparator());
         menu.Items.Add("Exit", null, (_, _) => { tray.Visible = false; Shutdown(); });
         ThemeMenuItems(menu);
+        startMenu.ForeColor = StartupColor(SettingsStore.Current.AutoStart);
         tray.ContextMenuStrip = menu;
     }
+
+    /// <summary>Tray row for the startup toggle: "On" in the island green,
+    /// "Off" in white, so the state reads at a glance.</summary>
+    private static string StartupLabel(bool on) => on ? "Start with Windows: On" : "Start with Windows: Off";
+
+    private static System.Drawing.Color StartupColor(bool on) =>
+        on ? System.Drawing.Color.FromArgb(0x1E, 0xD7, 0x60) : System.Drawing.Color.White;
 
     /// <summary>Island-matching dark theme for the WinForms tray menu
     /// (near-black drop-down, green selection edge, white text).</summary>
