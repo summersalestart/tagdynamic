@@ -99,6 +99,50 @@
         <Trigger Property="IsPressed" Value="True"><Setter Property="Opacity" Value="0.6"/></Trigger>
       </Style.Triggers>
     </Style>
+    <!-- Round tick / cross buttons for CLI prompt decisions, side by side. -->
+    <Style x:Key="PromptIconBtn" TargetType="Button">
+      <Setter Property="Width" Value="40"/><Setter Property="Height" Value="40"/>
+      <Setter Property="BorderThickness" Value="0"/><Setter Property="FontSize" Value="17"/>
+      <Setter Property="Cursor" Value="Hand"/><Setter Property="Focusable" Value="False"/>
+      <Setter Property="Foreground" Value="White"/><Setter Property="Margin" Value="4,0"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="Button">
+            <Border Background="{TemplateBinding Background}" CornerRadius="20"
+                    Width="{TemplateBinding Width}" Height="{TemplateBinding Height}">
+              <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+            </Border>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+      <Style.Triggers>
+        <Trigger Property="IsMouseOver" Value="True"><Setter Property="Opacity" Value="0.8"/></Trigger>
+        <Trigger Property="IsPressed" Value="True"><Setter Property="Opacity" Value="0.55"/></Trigger>
+      </Style.Triggers>
+    </Style>
+    <!-- Text pill used only when a prompt offers more than two choices. -->
+    <Style x:Key="PromptBtn" TargetType="Button">
+      <Setter Property="Background" Value="#24242C"/><Setter Property="Foreground" Value="White"/>
+      <Setter Property="BorderThickness" Value="0"/><Setter Property="FontSize" Value="12"/>
+      <Setter Property="FontFamily" Value="Segoe UI Variable Text, Segoe UI"/>
+      <Setter Property="Padding" Value="13,5"/><Setter Property="Margin" Value="0,0,6,0"/>
+      <Setter Property="Cursor" Value="Hand"/><Setter Property="Focusable" Value="False"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="Button">
+            <Border Background="{TemplateBinding Background}" CornerRadius="9" Padding="{TemplateBinding Padding}">
+              <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+            </Border>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+      <Style.Triggers>
+        <Trigger Property="IsMouseOver" Value="True"><Setter Property="Background" Value="#31313C"/></Trigger>
+        <Trigger Property="IsPressed" Value="True">
+          <Setter Property="Background" Value="{StaticResource IslandGreen}"/><Setter Property="Foreground" Value="Black"/>
+        </Trigger>
+      </Style.Triggers>
+    </Style>
     <!-- Slim playback progress bar, matches the slider look. -->
     <Style x:Key="IslandProgress" TargetType="ProgressBar">
       <Setter Property="Height" Value="4"/>
@@ -326,6 +370,23 @@
                      TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"/>
           <TextBlock x:Name="NotifBody" Text="Body" Foreground="{StaticResource IslandTextSoft}" FontSize="12"
                      TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" MaxWidth="420"/>
+        </StackPanel>
+      </Grid>
+      <!-- CLI PROMPT: centred on purpose - a question reads as one block, not
+           as a badge with text hanging off it. -->
+      <Grid x:Name="PromptView" Visibility="Collapsed" MinWidth="300" MaxWidth="520">
+        <Grid.RenderTransform>
+          <TranslateTransform x:Name="PromptShift" Y="0"/>
+        </Grid.RenderTransform>
+        <StackPanel Margin="20,7" HorizontalAlignment="Center">
+          <TextBlock x:Name="PrApp" Text="App" Foreground="{StaticResource IslandTextMuted}" FontSize="11"
+                     FontWeight="SemiBold" HorizontalAlignment="Center"/>
+          <TextBlock x:Name="PrTitle" Text="Title" Foreground="White" FontSize="14" FontWeight="SemiBold"
+                     HorizontalAlignment="Center" TextAlignment="Center" TextWrapping="Wrap" Margin="0,1,0,0"/>
+          <TextBlock x:Name="PrBody" Text="Body" Foreground="{StaticResource IslandTextSoft}" FontSize="12"
+                     HorizontalAlignment="Center" TextAlignment="Center" TextWrapping="Wrap"
+                     MaxWidth="420" Margin="0,4,0,0"/>
+          <StackPanel x:Name="PrActions" Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,12,0,0"/>
         </StackPanel>
       </Grid>
     </Grid>

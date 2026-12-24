@@ -14,6 +14,9 @@
     <ApplicationIcon>dyn.ico</ApplicationIcon>
     <PublishSingleFile>false</PublishSingleFile>
     <IncludeNativeLibrariesForSelfExtract>false</IncludeNativeLibrariesForSelfExtract>
+    <!-- mcp/ is its own project living in this folder: keep it out of the
+         island app's default globs (it would otherwise compile tagmcp twice). -->
+    <DefaultItemExcludes>$(DefaultItemExcludes);mcp\**</DefaultItemExcludes>
   </PropertyGroup>
 
   <ItemGroup>

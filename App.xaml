@@ -5,6 +5,8 @@
     <Application.Resources>
         <!-- Shared palette: the pill and the settings window use the same colors. -->
         <SolidColorBrush x:Key="IslandGreen" Color="#1ED760"/>
+        <!-- Deny colour for the prompt's cross button. -->
+        <SolidColorBrush x:Key="PromptRed" Color="#E5484D"/>
         <SolidColorBrush x:Key="IslandText" Color="#FFFFFF"/>
         <SolidColorBrush x:Key="IslandTextSoft" Color="#C9C9D1"/>
         <SolidColorBrush x:Key="IslandTextMuted" Color="#8E8E96"/>

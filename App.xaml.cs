@@ -19,6 +19,10 @@ public partial class App : System.Windows.Application
         island = new MainWindow();
         island.Show();
 
+        // Local endpoint for CLI permission prompts. Started after the island
+        // exists so the first Arrived always has a subscriber.
+        PromptServer.Start();
+
         tray = new System.Windows.Forms.NotifyIcon
         {
             Text = "tag",
@@ -50,10 +54,25 @@ public partial class App : System.Windows.Application
             startMenu.ForeColor = StartupColor(on);
         };
         menu.Items.Add(startMenu);
+        // Same on/off treatment as the startup row above.
+        var promptsMenu = new System.Windows.Forms.ToolStripMenuItem(PromptLabel(SettingsStore.Current.PromptsEnabled));
+        promptsMenu.Click += (_, _) =>
+        {
+            bool on = !SettingsStore.Current.PromptsEnabled;
+            SettingsStore.Current.PromptsEnabled = on;
+            SettingsStore.Save();
+            // Turning it off must not leave callers hanging on a prompt that
+            // can no longer be shown - they get "unavailable" and fall back.
+            if (!on) PromptServer.CancelAll("unavailable");
+            promptsMenu.Text = PromptLabel(on);
+            promptsMenu.ForeColor = PromptColor(on);
+        };
+        menu.Items.Add(promptsMenu);
         menu.Items.Add(new System.Windows.Forms.ToolStripSeparator());
         menu.Items.Add("Exit", null, (_, _) => { tray.Visible = false; Shutdown(); });
         ThemeMenuItems(menu);
         startMenu.ForeColor = StartupColor(SettingsStore.Current.AutoStart);
+        promptsMenu.ForeColor = PromptColor(SettingsStore.Current.PromptsEnabled);
         tray.ContextMenuStrip = menu;
     }
 
@@ -62,6 +81,13 @@ public partial class App : System.Windows.Application
     private static string StartupLabel(bool on) => on ? "Start with Windows: On" : "Start with Windows: Off";
 
     private static System.Drawing.Color StartupColor(bool on) =>
+        on ? System.Drawing.Color.FromArgb(0x1E, 0xD7, 0x60) : System.Drawing.Color.White;
+
+    /// <summary>Tray row for the CLI-prompt toggle, same On/Off spelling and
+    /// green tint as the startup row.</summary>
+    private static string PromptLabel(bool on) => on ? "CLI prompts: On" : "CLI prompts: Off";
+
+    private static System.Drawing.Color PromptColor(bool on) =>
         on ? System.Drawing.Color.FromArgb(0x1E, 0xD7, 0x60) : System.Drawing.Color.White;
 
     /// <summary>Island-matching dark theme for the WinForms tray menu
@@ -125,6 +151,7 @@ public partial class App : System.Windows.Application
 
     protected override void OnExit(System.Windows.ExitEventArgs e)
     {
+        PromptServer.Stop(); // fails every waiting caller as "cancelled"
         if (tray != null) { tray.Visible = false; tray.Dispose(); tray = null; }
         try { single?.ReleaseMutex(); } catch { }
         single?.Dispose();

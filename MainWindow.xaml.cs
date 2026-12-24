@@ -12,7 +12,7 @@ namespace tag;
 
 public partial class MainWindow : Window
 {
-    private enum State { Idle, Music, Notification, Settings }
+    private enum State { Idle, Music, Notification, Settings, Prompt }
     private State current = State.Idle;
     private readonly DispatcherTimer clock = new() { Interval = TimeSpan.FromSeconds(1) };
     private readonly DispatcherTimer progressTick = new() { Interval = TimeSpan.FromMilliseconds(250) };
@@ -81,7 +81,7 @@ public partial class MainWindow : Window
         foreach (var sl in new System.Windows.Controls.Slider[] { P_Scale, P_Opacity })
             sl.PreviewMouseLeftButtonUp += (_, _) => SaveSliderSettings();
 
-        notifTimer.Tick += (_, _) => { notifTimer.Stop(); ShowForTrackOrIdle(); };
+        notifTimer.Tick += (_, _) => { notifTimer.Stop(); if (!promptActive) ShowForTrackOrIdle(); };
         musicTimer.Tick += (_, _) =>
         {
             musicTimer.Stop();
@@ -108,6 +108,8 @@ public partial class MainWindow : Window
             if (WantVisible) AnimateIn();
         };
         popupHide.Tick += (_, _) => { popupHide.Stop(); Dbg.Log("popup auto-hide"); HidePopup(); };
+        PromptServer.Arrived += ShowPrompt;
+        PromptServer.Finished += OnPromptFinished;
         MouseEnter += (_, _) => { hoverOut.Stop(); hoverIn.Stop(); hoverIn.Start(); };
         MouseLeave += (_, _) => { hoverIn.Stop(); hoverOut.Stop(); hoverOut.Start(); };
         hoverIn.Tick += (_, _) => { hoverIn.Stop(); Dbg.Log("hover in"); HoverExpand(true); };
@@ -118,8 +120,13 @@ public partial class MainWindow : Window
     public void ApplySettings()
     {
         var s = SettingsStore.Current;
-        // Disabling the island drops any live session.
-        if (!s.IslandEnabled) { popupShown = false; popupHide.Stop(); }
+        // Disabling the island drops any live session - and any pending CLI
+        // prompt, since there would be nowhere to show it.
+        if (!s.IslandEnabled)
+        {
+            popupShown = false; popupHide.Stop();
+            if (promptActive) PromptServer.CancelAll("unavailable");
+        }
         UpdateVisibility();
         ApplyAppearance();
         Pill.CornerRadius = PillGlow.CornerRadius = new CornerRadius(s.CornerRadius);
@@ -260,6 +267,9 @@ public partial class MainWindow : Window
         Dbg.Log("ShowPopup: session started");
         RestartHideClock();
         UpdateVisibility();
+        // A prompt that was on screen when the island was hidden comes back
+        // with the island: the caller is still blocked waiting for an answer.
+        if (promptActive && activePrompt != null) Show(State.Prompt);
         if (track?.Playing == true && !progressTick.IsEnabled)
         {
             // Only anchor the clock when it actually had stopped, so a show
@@ -275,6 +285,8 @@ public partial class MainWindow : Window
     private void RestartHideClock()
     {
         popupHide.Stop();
+        // A pending CLI answer must never be eaten by the auto-hide clock.
+        if (promptActive) return;
         if (popupShown && !hovered) popupHide.Start();
     }
 
@@ -312,7 +324,7 @@ public partial class MainWindow : Window
         UpdateLayout();
     }
 
-    private FrameworkElement[] Views() => new FrameworkElement[] { IdleView, MusicView, SettingsView, NotifView };
+    private FrameworkElement[] Views() => new FrameworkElement[] { IdleView, MusicView, SettingsView, NotifView, PromptView };
 
     /// <summary>Removes animations and restores a view's resting fade and shift.</summary>
     private void ResetView(FrameworkElement v)
@@ -807,6 +819,9 @@ public partial class MainWindow : Window
         if (!Dispatcher.CheckAccess()) { Dispatcher.BeginInvoke(() => OnNotif(n, force)); return; }
         Dbg.Log($"island received app=[{n.AppName}] title=[{n.Title}]");
         if (!SettingsStore.Current.NotificationsEnabled && !force) return;
+        // The prompt shares this view and the caller is blocked on it, so a
+        // plain notification has to wait its turn.
+        if (promptActive) { Dbg.Log("notification dropped: prompt pending"); return; }
         // Only a live session shows the island — unless this is an explicit
         // preview, which wakes it so the user can actually see it.
         if (!popupShown)
@@ -822,6 +837,74 @@ public partial class MainWindow : Window
         notifTimer.Stop(); notifTimer.Start();
         // Popup mode: the 5 s hide clock keeps running (or paused only by
         // hover), so a notification never extends the popup lifetime.
+    }
+
+    // ---- CLI prompts (PromptServer -> island) ----
+    private bool promptActive;
+    private string? promptId;
+    private PromptRequest? activePrompt;
+
+    /// <summary>Shows an incoming CLI question. PromptServer raises this from
+    /// any thread, so it always hops to the dispatcher first.</summary>
+    private void ShowPrompt(PromptRequest r)
+    {
+        if (!Dispatcher.CheckAccess()) { Dispatcher.BeginInvoke(() => ShowPrompt(r)); return; }
+        // Turned off (or island disabled) between the POST and now: release the
+        // caller immediately so it can fall back to its own prompt.
+        if (!SettingsStore.Current.PromptsEnabled || !SettingsStore.Current.IslandEnabled)
+        {
+            PromptServer.Complete(r.Id, "unavailable");
+            return;
+        }
+        Dbg.Log($"prompt arrived id={r.Id} app=[{r.App}] title=[{r.Title}]");
+        promptActive = true; promptId = r.Id; activePrompt = r;
+
+        PrApp.Text = r.App;
+        PrTitle.Text = r.Title;
+        PrBody.Text = r.Message;
+
+        // First two choices become a tick and a cross, side by side; anything
+        // beyond that keeps its label so a four-way question still reads.
+        PrActions.Children.Clear();
+        for (int i = 0; i < r.Actions.Length; i++)
+        {
+            var a = r.Actions[i];
+            var actionId = a.Id;
+            System.Windows.Controls.Button b;
+            if (i == 0 || i == 1)
+            {
+                b = new System.Windows.Controls.Button
+                {
+                    Content = i == 0 ? "✓" : "✕",
+                    Style = (Style)FindResource("PromptIconBtn"),
+                    ToolTip = a.Label,
+                    Background = (System.Windows.Media.Brush)FindResource(i == 0 ? "IslandGreen" : "PromptRed"),
+                    Foreground = i == 0 ? System.Windows.Media.Brushes.Black : System.Windows.Media.Brushes.White,
+                };
+            }
+            else
+            {
+                b = new System.Windows.Controls.Button { Content = a.Label, Style = (Style)FindResource("PromptBtn") };
+            }
+            b.Click += (_, _) => PromptServer.Complete(r.Id, actionId);
+            PrActions.Children.Add(b);
+        }
+
+        // A prompt always wakes the island: the caller is blocked on it.
+        if (!popupShown) ShowPopup();
+        Show(State.Prompt);
+        // Belt and braces: no clock may run while an answer is pending.
+        popupHide.Stop(); notifTimer.Stop();
+    }
+
+    private void OnPromptFinished(string id)
+    {
+        if (!Dispatcher.CheckAccess()) { Dispatcher.BeginInvoke(() => OnPromptFinished(id)); return; }
+        if (id != promptId) return; // a queued prompt we never displayed
+        promptActive = false; promptId = null; activePrompt = null;
+        PrActions.Children.Clear();
+        if (popupShown) { ShowForTrackOrIdle(); RestartHideClock(); } // normal 5 s, then it leaves
+        else ResetToCompact();
     }
 
     private void ShowForTrackOrIdle()
@@ -844,7 +927,7 @@ public partial class MainWindow : Window
         if (hover)
         {
             musicTimer.Stop();
-            if (current == State.Notification) return;
+            if (current == State.Notification || current == State.Prompt) return;
             if (track != null) { Show(State.Music); return; }
             // Idle hover opens the quick settings menu inside the pill.
             Show(State.Settings);
@@ -918,6 +1001,7 @@ public partial class MainWindow : Window
         if (MusicView.Visibility == Visibility.Visible) return MusicView;
         if (SettingsView.Visibility == Visibility.Visible) return SettingsView;
         if (NotifView.Visibility == Visibility.Visible) return NotifView;
+        if (PromptView.Visibility == Visibility.Visible) return PromptView;
         return null;
     }
 
@@ -936,7 +1020,8 @@ public partial class MainWindow : Window
 
     private FrameworkElement ViewOf(State s) => s switch
     {
-        State.Idle => IdleView, State.Music => MusicView, State.Settings => SettingsView, _ => NotifView
+        State.Idle => IdleView, State.Music => MusicView, State.Settings => SettingsView,
+        State.Prompt => PromptView, _ => NotifView
     };
 
     /// <summary>
@@ -1037,6 +1122,7 @@ public partial class MainWindow : Window
         if (v == MusicView) return MusicShift;
         if (v == SettingsView) return SettingsShift;
         if (v == NotifView) return NotifShift;
+        if (v == PromptView) return PromptShift;
         return null;
     }
 
