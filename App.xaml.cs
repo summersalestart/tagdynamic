@@ -14,7 +14,8 @@ public partial class App : System.Windows.Application
         if (!first) { Shutdown(); return; }
         base.OnStartup(e);
         SettingsStore.Load();
-        StartupHelper.SetEnabled(true); // forced: no opt-out, refreshes path after updates
+        // Apply the stored choice; also refreshes the exe path after updates.
+        StartupHelper.SetEnabled(SettingsStore.Current.AutoStart);
         island = new MainWindow();
         island.Show();
 
@@ -35,6 +36,19 @@ public partial class App : System.Windows.Application
         }
         timerMenu.DropDownItems.Add("Cancel timer", null, (_, _) => island.CancelTimer());
         menu.Items.Add(timerMenu);
+        var startMenu = new System.Windows.Forms.ToolStripMenuItem("Start with Windows")
+        {
+            Checked = SettingsStore.Current.AutoStart,
+        };
+        startMenu.Click += (_, _) =>
+        {
+            bool on = !SettingsStore.Current.AutoStart;
+            SettingsStore.Current.AutoStart = on;
+            SettingsStore.Save();
+            StartupHelper.SetEnabled(on);
+            startMenu.Checked = on;
+        };
+        menu.Items.Add(startMenu);
         menu.Items.Add("Exit", null, (_, _) => { tray.Visible = false; Shutdown(); });
         ThemeMenuItems(menu);
         tray.ContextMenuStrip = menu;

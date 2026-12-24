@@ -31,6 +31,7 @@ public class AppSettings
     public DateTime? TimerEndsAtUtc { get; set; } = null;
     public uint HotkeyMods { get; set; } = 0x0002 | 0x0004; // Ctrl+Shift (win32 MOD_CONTROL|MOD_SHIFT)
     public uint HotkeyVk { get; set; } = 0x44; // D (virtual-key code)
+    public bool AutoStart { get; set; } = true; // launch at login (tray menu can disable)
 }
 
 public static class SettingsStore
